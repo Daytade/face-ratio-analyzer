@@ -68,10 +68,6 @@
   .r-upper .pct{color:var(--upper)} .r-upper .bar i{background:var(--upper)}
   .r-middle .pct{color:var(--middle)} .r-middle .bar i{background:var(--middle)}
   .r-lower .pct{color:var(--lower)} .r-lower .bar i{background:var(--lower)}
-  .r-len .pct{color:var(--cobalt)} .r-len .bar i{background:var(--cobalt)}
-  .r-chin .pct{color:var(--ink)} .r-chin .bar i{background:var(--ink)}
-  .subhead{margin-top:28px}
-
   /* overlay toggles */
   .tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:22px}
   .tool{font-family:inherit;font-weight:700;font-size:13px;border-radius:9px;
@@ -167,18 +163,6 @@
 
       <div class="read" id="read"></div>
 
-      <h2 class="subhead">추가 분석</h2>
-      <div class="row r-len">
-        <div class="top"><div class="name">얼굴 길이 <small>가로:세로비</small></div><div class="pct" id="pLen">–</div></div>
-        <div class="bar"><i id="bLen"></i></div>
-      </div>
-      <div class="row r-chin">
-        <div class="top"><div class="name">턱 비중 <small>하안부 내 턱 길이</small></div><div class="pct" id="pChin">–</div></div>
-        <div class="bar"><i id="bChin"></i></div>
-      </div>
-
-      <div class="read" id="read2"></div>
-
       <div class="hint">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M5 12l4-4M5 12l4 4"/></svg>
         선이 어긋나 보이면 끌어서 맞춰보세요(헤어라인·세로선 모두 드래그 가능). <b>좌우 반전</b>을 껐다 켜보면 얼굴 비대칭이 바로 눈에 들어와요. 비율은 실시간으로 다시 계산됩니다.
@@ -217,8 +201,6 @@ const SEG_MODEL = "https://storage.googleapis.com/mediapipe-models/image_segment
 let img = null;            // loaded Image element
 let lines = null;          // {hairline,brow,nose,chin} as fractions of image height (0..1)
 let dragging = null;       // key currently being dragged
-let LM = null;             // full 478-point landmark array (for width / mouth line)
-let mouthY = null;         // mouth-line y as fraction (lip stomion), for chin proportion
 let vline = 0.5;           // vertical mirror axis as fraction of width (draggable)
 let flipped = false;       // 좌우 반전 on/off
 let showVLine = false;     // 세로 중심선 표시
@@ -338,8 +320,6 @@ function analyze(image){
   const hairline = (segHair != null) ? segHair : lm[10].y;
 
   lines = { hairline, brow, nose, chin };
-  LM = lm;                                         // keep full mesh for extra features
-  mouthY = (lm[13].y + lm[14].y) / 2;              // stomion (입선) y-fraction
   vline  = midX;                                   // 기본 세로 중심축
 
   img = image;
@@ -386,26 +366,6 @@ function compute(){
     middle:(lines.nose - lines.brow)/total*100,
     lower:(lines.chin - lines.nose)/total*100
   };
-}
-
-// extra features: face length / chin proportion
-// (uses pixel-space distances — x,y are normalized to img w/h independently)
-function computeExtras(){
-  const W = img.width, H = img.height;
-  const P = i => ({ x:LM[i].x*W, y:LM[i].y*H });
-
-  // bizygomatic width (face-width normalizer)
-  const faceW = Math.hypot(P(234).x-P(454).x, P(234).y-P(454).y) || 1;
-
-  // --- face length: 세로(드래그 보정) / 가로 ---
-  const ratio = ((lines.chin - lines.hairline) * H) / faceW;
-
-  // --- chin proportion: 하안부 중 입선→턱끝 비중 (드래그 보정 반영) ---
-  const lower = lines.chin - lines.nose;
-  const lipY = Math.min(Math.max(mouthY, lines.nose), lines.chin); // 코밑~턱끝 사이로 클램프
-  const chinProp = lower > 0 ? (lines.chin - lipY) / lower * 100 : 0;
-
-  return { ratio, chinProp };
 }
 
 function vLineDraw(){
@@ -467,26 +427,6 @@ function updatePanel(p){
   $('bMiddle').style.width = (p.middle/max*100)+'%';
   $('bLower').style.width  = (p.lower/max*100)+'%';
   $('read').innerHTML = readout(p);
-
-  const e = computeExtras();
-  $('pLen').textContent  = e.ratio.toFixed(2);
-  $('bLen').style.width  = Math.max(4, Math.min(100, (e.ratio-1.05)/(1.6-1.05)*100)) + '%';
-  $('pChin').textContent = Math.round(e.chinProp) + '%';
-  $('bChin').style.width = Math.min(100, e.chinProp) + '%';
-  $('read2').innerHTML = readoutExtras(e);
-}
-
-function readoutExtras(e){
-  // 1) 얼굴 길이 (세로:가로) — 경계값은 실측 보정 전 임시값(LEN_SHORT/LEN_LONG)
-  const LEN_SHORT = 1.25, LEN_LONG = 1.40;
-  const len = e.ratio < LEN_SHORT ? '가로 폭에 여유가 있는 <b>안정형</b>입니다. 사이드 볼륨보다 정수리 높이로 균형을 잡아요.'
-            : e.ratio <= LEN_LONG ? '세로·가로가 <b>균형</b>을 이룹니다. 스타일 선택의 폭이 넓어요.'
-            : '세로가 길게 나오는 <b>긴 얼굴형</b>입니다. 정수리를 너무 띄우기보다 옆 볼륨이 비율을 잡아줍니다.';
-  // 2) 턱 비중 (하안부 내)
-  const chin = e.chinProp < 55 ? '하안부에서 <b>턱이 짧은</b> 편 — 짧은 옆머리로 턱선을 또렷하게 살리면 좋아요.'
-             : e.chinProp <= 72 ? '하안부 내 <b>턱 길이가 표준</b> 비율에 가깝습니다.'
-             : '하안부에서 <b>턱이 긴/뚜렷한</b> 편 — 수염·턱선 노출 스타일과 잘 어울려요.';
-  return `<b>얼굴 길이</b> · ${len}<br><b>턱 비중</b> · ${chin}`;
 }
 
 function readout(p){
